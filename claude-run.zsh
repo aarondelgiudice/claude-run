@@ -162,6 +162,9 @@ claude() {
               # Default: the GGUF that Ollama downloaded for --model. Read the
               # manifest directly, so Ollama does not need to be running.
               local gguf="$CLAUDE_RUN_LLAMACPP_MODEL"
+              # Name the session after the GGUF file unless --model was given,
+              # so Claude Code shows the model actually loaded.
+              [[ -n "$gguf" && -z "$model_set" ]] && model="${${gguf:t}%.gguf}"
               if [[ -z "$gguf" ]]; then
                 local store="${OLLAMA_MODELS:-$HOME/.ollama/models}"
                 local name="${model%%:*}" tag="latest" digest
