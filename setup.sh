@@ -2,11 +2,9 @@
 set -euo pipefail
 
 # setup.sh: one-time setup for claude-run on a new machine.
-# Safe to re-run: build is idempotent, and the .zshrc line is only added once.
+# Safe to re-run: the build is idempotent, and CLAUDE_RUN_DIR is recorded once.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ZSHRC="$HOME/.zshrc"
-SOURCE_LINE="source \"$SCRIPT_DIR/claude-run.zsh\""
 
 echo "== claude-run setup =="
 echo
@@ -76,15 +74,24 @@ echo
 echo "Building claude-run image..."
 docker build -t claude-run "$SCRIPT_DIR"
 
-# --- 4. Wire up the shell function ---
+# --- 4. Record the clone location for the shell to source ---
+# The zshrc sources claude-run.zsh from $CLAUDE_RUN_DIR. Record it in
+# ~/.zshrc.local (machine-local, untracked) rather than editing ~/.zshrc, which
+# may be a symlink into a tracked dotfiles repo. Re-running from a new clone
+# path rewrites the line in place.
 echo
-if grep -qF "$SOURCE_LINE" "$ZSHRC" 2>/dev/null; then
-  echo "~/.zshrc already sources claude-run.zsh; skipping."
+ZSHRC_LOCAL="$HOME/.zshrc.local"
+DIR_LINE="export CLAUDE_RUN_DIR=\"$SCRIPT_DIR\""
+touch "$ZSHRC_LOCAL"
+if grep -qF "$DIR_LINE" "$ZSHRC_LOCAL" 2>/dev/null; then
+  echo "~/.zshrc.local already points CLAUDE_RUN_DIR here; skipping."
+elif grep -q '^export CLAUDE_RUN_DIR=' "$ZSHRC_LOCAL" 2>/dev/null; then
+  sed -i.bak "s|^export CLAUDE_RUN_DIR=.*|$DIR_LINE|" "$ZSHRC_LOCAL"
+  rm -f "$ZSHRC_LOCAL.bak"
+  echo "Updated CLAUDE_RUN_DIR in ~/.zshrc.local."
 else
-  echo "" >> "$ZSHRC"
-  echo "# claude-run" >> "$ZSHRC"
-  echo "$SOURCE_LINE" >> "$ZSHRC"
-  echo "Added source line to ~/.zshrc."
+  printf '\n# claude-run\n%s\n' "$DIR_LINE" >> "$ZSHRC_LOCAL"
+  echo "Added CLAUDE_RUN_DIR to ~/.zshrc.local."
 fi
 
 # --- 5. Pull default local model ---
