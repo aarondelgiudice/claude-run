@@ -23,9 +23,14 @@ cd claude-run
   manual installer if Homebrew isn't available)
 - Setting Ollama's performance env vars via `launchctl setenv`
   (`OLLAMA_FLASH_ATTENTION`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_KEEP_ALIVE`) and
-  restarting Ollama so they take effect. `launchctl setenv` sets them for the
-  current boot only; a reboot clears them, so re-run `setup.sh` (or re-set them)
-  afterward. Check them with `launchctl getenv OLLAMA_FLASH_ATTENTION`.
+  restarting Ollama so they take effect. A LaunchAgent
+  (`~/Library/LaunchAgents/com.claude-run.ollama-env.plist`) sets them again at
+  every login, so they survive reboots. Check them with
+  `launchctl getenv OLLAMA_FLASH_ATTENTION`.
+- Optionally raising the GPU memory limit (`iogpu.wired_limit_mb`) to total RAM
+  minus 8 GB, for models too large for the macOS default. Needs sudo. A
+  LaunchDaemon (`/Library/LaunchDaemons/com.claude-run.gpu-wired-limit.plist`)
+  sets it again at every boot.
 - Detecting a host UID mismatch against the Dockerfile and offering to fix it
 - Building the `claude-run` image (**required on every machine**:
   Docker images aren't portable through git, only the Dockerfile is. Each

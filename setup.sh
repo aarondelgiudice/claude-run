@@ -37,12 +37,34 @@ if ! command -v ollama >/dev/null 2>&1; then
   fi
 fi
 
-# --- 1c. Set Ollama performance env vars (launchctl setenv; cleared on reboot, re-run this script after one) ---
+# --- 1c. Set Ollama performance env vars ---
+# launchctl setenv lasts only until reboot, so install a LaunchAgent that
+# re-runs it at every login. Loading the agent also sets the vars right now.
 echo
-echo "Setting Ollama performance env vars via launchctl..."
-launchctl setenv OLLAMA_FLASH_ATTENTION 1
-launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0
-launchctl setenv OLLAMA_KEEP_ALIVE 60m
+echo "Installing LaunchAgent for Ollama performance env vars..."
+AGENT_LABEL="com.claude-run.ollama-env"
+AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+mkdir -p "$(dirname "$AGENT_PLIST")"
+cat > "$AGENT_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$AGENT_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>launchctl setenv OLLAMA_FLASH_ATTENTION 1; launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0; launchctl setenv OLLAMA_KEEP_ALIVE 60m</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+EOF
+launchctl bootout "gui/$(id -u)/$AGENT_LABEL" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$AGENT_PLIST"
 
 # These only take effect on (re)start, so restart Ollama if it's already running.
 if pgrep -x "Ollama" >/dev/null 2>&1; then
@@ -52,6 +74,43 @@ if pgrep -x "Ollama" >/dev/null 2>&1; then
 fi
 open -a /Applications/Ollama.app 2>/dev/null || echo "NOTE: couldn't auto-launch the Ollama app. Start it manually."
 sleep 3
+
+# --- 1d. Raise the GPU memory limit (optional, needs sudo) ---
+# macOS lets the GPU wire only ~2/3-3/4 of RAM. Large models (Qwen3-Coder-Next
+# on 64 GB) need more. iogpu.wired_limit_mb resets on reboot and needs root,
+# so a LaunchDaemon sets it at every boot. Leaves 8 GB for the OS.
+echo
+MEM_MB=$(( $(sysctl -n hw.memsize) / 1048576 ))
+GPU_LIMIT_MB=$(( MEM_MB - 8192 ))
+DAEMON_LABEL="com.claude-run.gpu-wired-limit"
+DAEMON_PLIST="/Library/LaunchDaemons/$DAEMON_LABEL.plist"
+read -r -p "Raise GPU memory limit to ${GPU_LIMIT_MB} MB at every boot? Needs sudo. [y/N] " REPLY
+if [[ "$REPLY" =~ ^[Yy]$ ]]; then
+  sudo tee "$DAEMON_PLIST" >/dev/null <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$DAEMON_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/sbin/sysctl</string>
+    <string>iogpu.wired_limit_mb=$GPU_LIMIT_MB</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+EOF
+  sudo chown root:wheel "$DAEMON_PLIST"
+  sudo chmod 644 "$DAEMON_PLIST"
+  sudo launchctl bootout "system/$DAEMON_LABEL" 2>/dev/null || true
+  sudo launchctl bootstrap system "$DAEMON_PLIST"
+  echo "GPU memory limit: $(sysctl -n iogpu.wired_limit_mb) MB."
+else
+  echo "Skipping GPU memory limit."
+fi
 
 # --- 2. Check UID match against Dockerfile ---
 HOST_UID="$(id -u)"
